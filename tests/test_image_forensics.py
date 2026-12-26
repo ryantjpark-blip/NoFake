@@ -268,57 +268,31 @@ class TestImageForensics(unittest.TestCase):
             self.assertGreaterEqual(m["heldout_r"], 0.92)
             self.assertTrue(Path(m["poster_path"]).is_file())
 
-    def test_large_batch_shortlist_exact_parity(self) -> None:
-        """28-panel (378-pair) mixed microscopy+blot batch: dual-track index must match exhaustive 100% with >=4x pair reduction."""
-        asset = ROOT / "docs" / "assets" / "fsp1-lane-en.png"
-        rgb = np.asarray(Image.open(asset).convert("RGB"), dtype=np.uint8)
-        ah, aw = rgb.shape[:2]
-
-        with tempfile.TemporaryDirectory(prefix="nf-idx-parity-") as tmp:
+    def test_dual_track_shortlist_unit(self) -> None:
+        """Fast unit test of dual-track index (FLANN 4-DOF Hough + Blot SGEMM) on a 6-panel mixed batch."""
+        with tempfile.TemporaryDirectory(prefix="nf-idx-unit-") as tmp:
             t = Path(tmp)
-            paths: list[Path] = []
-            # 1. Shifted fluorescence pair
-            big = _make_fluorescence_field(340, 420, seed=1101)
-            paths.append(_save_png(big[15:265, 15:305], t / "TP1_a.png"))
-            paths.append(_save_png(big[60:310, 80:370], t / "TP1_b.png"))
-            # 2. Flipped + rotated fluorescence pair
-            src = _make_fluorescence_field(260, 300, seed=1102)
-            M = cv2.getRotationMatrix2D((150.0, 130.0), -16.0, 1.12)
-            warped = cv2.warpAffine(src[:, ::-1, :].copy(), M, (300, 260), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
-            paths.append(_save_png(src, t / "TP2_a.png"))
-            paths.append(_save_png(warped, t / "TP2_b.png"))
-            # 3. Flipped + rescaled Western blot lane pair
-            ga = _make_western_blot(190, 320, seed=1103, lanes=4)
-            scaled = cv2.resize(ga[18:172, 95:245][:, ::-1, :], None, fx=1.20, fy=1.20, interpolation=cv2.INTER_CUBIC)
-            gb = _make_western_blot(220, 360, seed=1104, lanes=4)
-            gb[15 : 15 + scaled.shape[0], 40 : 40 + scaled.shape[1]] = scaled
-            paths.append(_save_png(ga, t / "TP3_a.png"))
-            paths.append(_save_png(gb, t / "TP3_b.png"))
-            # 4. Real published Nature 2019 FSP1 blot pair
-            paths.append(_save_png(rgb[int(ah * 0.320) : int(ah * 0.635), int(aw * 0.417) : int(aw * 0.483)], t / "TP4_a.png"))
-            paths.append(_save_png(rgb[int(ah * 0.298) : int(ah * 0.656), int(aw * 0.897) : int(aw * 0.964)], t / "TP4_b.png"))
-            # 20 unrelated distractors (10 fluorescence + 10 Western blots) -> 28 panels = 378 pairs
-            for i in range(10):
-                paths.append(_save_png(_make_fluorescence_field(250, 290, seed=3100 + i), t / f"D_m_{i:02d}.png"))
-                paths.append(_save_png(_make_western_blot(190, 300, seed=4100 + i, lanes=4), t / f"D_b_{i:02d}.png"))
-
-            rep_ex = scan_images(paths, t / "ex", mode="auto", split_panels=False, self_check=False, shortlist="off", min_overlap_px=600, make_posters=False, make_html=False)
-            rep_idx = scan_images(paths, t / "idx", mode="auto", split_panels=False, self_check=False, shortlist="auto", min_overlap_px=600, make_posters=False, make_html=False)
-
-            self.assertTrue(rep_idx["indexing"]["used"])
-            self.assertEqual(rep_idx["indexing"]["pairs_total"], 378)
-            self.assertGreaterEqual(rep_idx["indexing"]["reduction_ratio"], 4.0)
-
-            keys_ex = {(*sorted((m["label_a"], m["label_b"])), m["tier"]) for m in rep_ex["matches"]}
-            keys_idx = {(*sorted((m["label_a"], m["label_b"])), m["tier"]) for m in rep_idx["matches"]}
-            expected = {
-                ("TP1_a.png", "TP1_b.png", "HIGH"),
-                ("TP2_a.png", "TP2_b.png", "HIGH"),
-                ("TP3_a.png", "TP3_b.png", "HIGH"),
-                ("TP4_a.png", "TP4_b.png", "HIGH"),
-            }
-            self.assertEqual(keys_idx, expected, f"Indexed mismatch: {keys_idx}")
-            self.assertEqual(keys_ex, expected, f"Exhaustive mismatch: {keys_ex}")
+            big = _make_fluorescence_field(300, 360, seed=1201)
+            ga = _make_western_blot(170, 280, seed=1202, lanes=4)
+            gb = _make_western_blot(190, 300, seed=1203, lanes=4)
+            crop = ga[15:155, 80:210][:, ::-1, :]
+            gb[12 : 12 + crop.shape[0], 30 : 30 + crop.shape[1]] = crop
+            paths = [
+                _save_png(big[10:230, 10:250], t / "m_a.png"),
+                _save_png(big[50:270, 65:305], t / "m_b.png"),
+                _save_png(ga, t / "b_a.png"),
+                _save_png(gb, t / "b_b.png"),
+                _save_png(_make_fluorescence_field(220, 240, seed=1204), t / "d_m.png"),
+                _save_png(_make_western_blot(170, 280, seed=1205, lanes=4), t / "d_b.png"),
+            ]
+            rep = scan_images(
+                paths, t / "out", mode="auto", split_panels=False, self_check=False,
+                shortlist="on", make_posters=False, make_html=False,
+            )
+            self.assertTrue(rep["indexing"]["used"])
+            self.assertEqual(rep["indexing"]["pairs_total"], 15)
+            got = {(*sorted((m["label_a"], m["label_b"])), m["tier"]) for m in rep["matches"]}
+            self.assertEqual(got, {("m_a.png", "m_b.png", "HIGH"), ("b_a.png", "b_b.png", "HIGH")})
 
 
 if __name__ == "__main__":

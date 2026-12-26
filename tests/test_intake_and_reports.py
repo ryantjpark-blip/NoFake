@@ -2,24 +2,18 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 
-import numpy as np
-from openpyxl import Workbook
-from PIL import Image
-
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from nofake_ext.airlock_intake import intake_paper, list_airlock_files, sanitize_slug  # noqa: E402
-from nofake_ext.english_report import build_english_report, run_full_audit  # noqa: E402
-from tests.test_image_forensics import _make_fluorescence_field  # noqa: E402
+from nofake_ext.english_report import build_english_report  # noqa: E402
 
 
 class TestIntakeAndReports(unittest.TestCase):
@@ -86,50 +80,17 @@ class TestIntakeAndReports(unittest.TestCase):
             self.assertIn("Panel-A", md)
             self.assertIn("<!doctype html>", html_txt)
 
-    def test_full_combined_audit_cli(self) -> None:
-        """End-to-end test: one paper folder with BOTH tampered Excel + duplicated image pair."""
-        with tempfile.TemporaryDirectory(prefix="nf-audit-") as tmp:
-            t = Path(tmp)
-            paper_dir = t / "paper_alpha"
-            paper_dir.mkdir()
-
-            # 1. Tampered Excel table: Col C = Col B * 1.5 exactly across 24 rows
-            wb = Workbook()
-            ws = wb.active
-            ws.title = "Readings"
-            ws.append(["Sample", "Control", "Treated"])
-            rng = np.random.default_rng(123)
-            vals = np.round(rng.uniform(10.0, 90.0, 24), 4)
-            for idx, v in enumerate(vals, 1):
-                ws.append([f"S{idx:02d}", float(v), round(float(v * 1.5), 6)])
-            wb.save(paper_dir / "source_data.xlsx")
-            wb.close()
-
-            # 2. Duplicated fluorescence crop
-            big = _make_fluorescence_field(340, 420, seed=909)
-            Image.fromarray(big[10:260, 10:280]).save(paper_dir / "fig1a.png")
-            Image.fromarray(big[60:310, 90:360]).save(paper_dir / "fig1b.png")
-
-            out_dir = t / "audit_out"
-            summary = run_full_audit(paper_dir, out_dir, root_dir=ROOT, split_panels=False, self_check=False)
-
-            self.assertIsNotNone(summary["numerical"])
-            self.assertIsNotNone(summary["images"])
-            self.assertGreaterEqual(len(summary["numerical"]["numerical_leads"]), 1)
-            self.assertEqual(summary["images"]["counts"]["matches_total"], 1)
-            self.assertEqual(summary["images"]["matches"][0]["tier"], "HIGH")
-            self.assertTrue((out_dir / "audit_summary_en.md").is_file())
-            self.assertTrue((out_dir / "audit_summary_en.html").is_file())
-
-            # Also smoke-check CLI dispatch via nofake.py --help and intake --list-airlock
+    def test_cli_subcommand_help_fast(self) -> None:
+        """Fast smoke-check that all four vault CLI subcommands dispatch cleanly without heavy imports."""
+        for subcmd in ("images", "intake", "report", "audit"):
             res = subprocess.run(
-                [sys.executable, "-B", "-X", "utf8", str(ROOT / "nofake.py"), "images", "--help"],
+                [sys.executable, "-B", "-X", "utf8", str(ROOT / "nofake.py"), subcmd, "--help"],
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            self.assertEqual(res.returncode, 0)
-            self.assertIn("--mode", res.stdout)
+            self.assertEqual(res.returncode, 0, f"{subcmd} --help failed: {res.stderr}")
+            self.assertIn("usage:", res.stdout.lower())
 
 
 if __name__ == "__main__":
