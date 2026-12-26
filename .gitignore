@@ -6,8 +6,16 @@
 !/LICENSE
 !/THIRD_PARTY_NOTICES.md
 !/AGENTS.md
+!/CLAUDE.md
 !/nofake.py
+!/run_tests.py
 !/requirements.txt
+!/nofake_ext/
+/nofake_ext/**
+!/nofake_ext/*.py
+!/tests/
+/tests/**
+!/tests/*.py
 !/docs/
 !/scripts/
 !/调查流程/
